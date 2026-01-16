@@ -1,0 +1,26 @@
+---
+title: "Streamflow"
+format: html
+editor: visual
+---
+
+
+```{r}
+#install.packages("dataRetrieval")
+library(dataRetrieval)
+```
+
+
+```{r}
+site_id <- "11120600"
+parameterCd <- "00065"
+startDate <- Sys.Date()-30
+endDate <- Sys.Date()
+# \donttest{
+
+rawData <- readNWISuv(site_id, parameterCd, startDate, endDate)
+
+ggplot(rawData)+geom_line(aes(x=dateTime,y=X_00065_00000))+theme_bw()
+```
+
+

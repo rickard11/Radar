@@ -1,0 +1,128 @@
+---
+title: "Python Auto Render"
+format: 
+  dashboard: 
+    logo: "logo/brenlogo.png"
+    orientation: columns
+---
+```{r,library}
+#install.packages("reticulate")
+library(reticulate)
+library(ggplot2)
+library(tidyverse)
+library(plotly)             
+#library(reactable)
+#library(bslib)
+library(dplyr)
+#library(leaflet)
+#library(bsicons)
+#library(shiny)
+library(readr)
+
+if (nzchar(Sys.getenv("GITHUB_ACTIONS"))) {
+  use_python(Sys.which("python"), required = TRUE)
+} else {
+  use_python("C:/Users/ricka/anaconda3/envs/mynewenv/python.exe", required = TRUE)
+}
+
+```
+
+
+
+```{python, loaddata}
+from datetime import datetime, timedelta
+
+import cartopy.crs as ccrs
+import cartopy.feature as cfeature
+import matplotlib.pyplot as plt
+from metpy.plots import colortables, USSTATES, USCOUNTIES
+import numpy as np
+from pyproj import Proj
+from siphon.catalog import TDSCatalog
+import xarray as xr
+
+import warnings
+warnings.filterwarnings("ignore")
+
+```
+
+```{python, getradar}
+def get_radar_file_url(datasets, date):
+    '''A function to help find the desired satellite data based on the time given.
+    
+    Input:
+      - List of datasets
+      - Date
+      
+    Output:
+      - Index
+    '''
+    rad_date_hour = date.strftime('%Y%m%d_%H')
+    files = []
+    times = []
+    for file in cat.datasets:
+        if rad_date_hour in file:
+            times.append(datetime.strptime(file[-18:-5], '%Y%m%d_%H%M'))
+            files.append(file)
+    if not files:
+        date = date - timedelta(hours=1)
+        rad_date_hour = date.strftime('%Y%m%d_%H')
+        for file in cat.datasets:
+            if rad_date_hour in file:
+                times.append(datetime.strptime(file[-18:-5],'%Y%m%d_%H%M'))
+                files.append(file)
+    find_file = np.abs(np.array(times)-date)
+    return list(cat.datasets).index(files[np.argmin(find_file)])
+
+```
+
+```{python,date}
+date = datetime(2026, 1, 3, 17, 15)
+#date= datetime.utcnow()
+
+station = 'KVBX'
+data_url = (f'https://thredds.ucar.edu/thredds/catalog/nexrad/level2/{station}/{date:%Y%m%d}/catelog.html')
+cat = TDSCatalog(data_url)
+dataset = cat.datasets[get_radar_file_url(cat.datasets,date)]
+ds = xr.open_dataset(dataset.access_urls['OPENDAP'], decode_times=False,
+                     decode_coords=False, mask_and_scale=True)
+```
+
+
+```{python, stationplot}
+station = ds.Station
+slat = ds.StationLatitude
+slon = ds.StationLongitude
+elevation = ds.StationElevationInMeters
+vtime = datetime.strptime(ds.time_coverage_start, '%Y-%m-%dT%H:%M:%SZ')
+dataproj = Proj = Proj(f"proj=stere +lat_0={slat} +lat_ts ={slat} +lon_0 ={slon} +ell[s=WGS84 +units=m")
+
+sweep = 0
+rng = ds.distanceR_HI.values
+az = ds.azimuthR_HI.values[sweep]
+ref = ds.Reflectivity_HI.values[sweep]
+
+x = rng * np.sin(np.deg2rad(az))[:, None]
+y = rng * np.cos(np.deg2rad(az))[:, None]
+
+lon, lat = dataproj(x, y, inverse=True)  
+
+
+cmap = colortables.get_colortable('NWSStormClearReflectivity') 
+
+fig, ax = plt.subplots(1,1, figsize=(10, 9), subplot_kw=dict(projection=ccrs.PlateCarree()))
+
+img = ax.pcolormesh(lon, lat, ref, vmin=-30, vmax=79, cmap=cmap)
+plt.colorbar(img, aspect=50, pad=0)
+
+ax.set_extent([-120.7,-120.1,34.4,35], ccrs.PlateCarree())
+ax.set_aspect('equal','datalim')
+
+ax.add_feature(USCOUNTIES.with_scale('5m'),edgecolor='darkgrey')
+ax.add_feature(USSTATES.with_scale('5m'))
+
+plt.title(f'{station}: {ds.Reflectivity_HI.name}',loc='left')
+plt.title(f'Valid Time: {vtime}',loc='right')
+plt.show()
+     
+```
